@@ -1,0 +1,48 @@
+#!/bin/sh
+set -e
+
+REPO="__GITHUB_REPO__"
+# 如需加速访问 GitHub，可临时执行: GH_PROXY="https://你的反代域名/" fw-upgrade
+GH_PROXY="${GH_PROXY:-}"
+TMP_DIR="/tmp/fw-upgrade"
+FS_TYPE="${FS_TYPE:-squashfs}" # 默认 squashfs，若用 ext4 可执行 FS_TYPE=ext4 fw-upgrade
+
+# 自动检测引导模式
+if [ -d /sys/firmware/efi ]; then
+    BOOT_SUFFIX="combined-efi.img.gz"
+else
+    BOOT_SUFFIX="combined.img.gz"
+fi
+
+echo "==> 检测到固件类型: ${FS_TYPE}-${BOOT_SUFFIX}"
+echo "==> 正在查询 ${REPO} 最新 Release..."
+
+API_JSON=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")
+TAG=$(echo "$API_JSON" | jq -r '.tag_name')
+IMG_URL=$(echo "$API_JSON" | jq -r ".assets[] | select(.name | endswith(\"${FS_TYPE}-${BOOT_SUFFIX}\")) | .browser_download_url" | head -n 1)
+SUM_URL=$(echo "$API_JSON" | jq -r '.assets[] | select(.name == "sha256sums") | .browser_download_url' | head -n 1)
+
+if [ -z "$IMG_URL" ] || [ "$IMG_URL" = "null" ]; then
+    echo "错误: 未在最新 Release (${TAG}) 中找到匹配的镜像文件。"
+    exit 1
+fi
+
+IMG_NAME=$(basename "$IMG_URL")
+echo "==> 发现最新版本: ${TAG} (${IMG_NAME})"
+printf "确认下载并保留配置升级？[y/N]: "
+read -r CONFIRM
+[ "$CONFIRM" = "y" ] || [ "$CONFIRM" = "Y" ] || { echo "已取消。"; exit 0; }
+
+rm -rf "$TMP_DIR"
+mkdir -p "$TMP_DIR"
+cd "$TMP_DIR"
+
+echo "==> 正在下载固件与校验文件..."
+curl -fSL -o "$IMG_NAME" "${GH_PROXY}${IMG_URL}"
+curl -fSL -o "sha256sums" "${GH_PROXY}${SUM_URL}"
+
+echo "==> 正在校验 SHA256..."
+grep "$IMG_NAME" sha256sums | sha256sum -c -
+
+echo "==> 校验通过，开始执行 sysupgrade（保留现有配置）..."
+sysupgrade -v "$TMP_DIR/$IMG_NAME"
