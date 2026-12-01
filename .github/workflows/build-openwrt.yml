@@ -63,7 +63,7 @@ jobs:
             curl ca-bundle jq htop lsblk pciutils ethtool irqbalance
             openssh-sftp-server
             kmod-e1000e kmod-igb kmod-igc kmod-ixgbe kmod-r8169
-            kmod-virtio-net kmod-vmxnet3 kmod-usb-net-rtl8152
+            kmod-vmxnet3 kmod-usb-net-rtl8152
           "
 
           make image \
