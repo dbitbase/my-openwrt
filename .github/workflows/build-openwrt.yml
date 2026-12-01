@@ -1,0 +1,94 @@
+name: Build Clean OpenWrt 25.12 (x86_64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_version:
+        description: 'OpenWrt 官方版本号（如 25.12.6）'
+        required: true
+        default: '25.12.6'
+        type: string
+      rootfs_size:
+        description: '根分区大小（MB，默认 2048 即 2GB）'
+        required: true
+        default: '2048'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd file gawk rsync curl
+
+      - name: Download and verify official ImageBuilder
+        env:
+          VERSION: ${{ inputs.openwrt_version }}
+        run: |
+          BASE_URL="https://downloads.openwrt.org/releases/${VERSION}/targets/x86/64"
+          IB_FILE="openwrt-imagebuilder-${VERSION}-x86-64.Linux-x86_64.tar.zst"
+
+          curl -fSLO "${BASE_URL}/${IB_FILE}"
+          curl -fSLO "${BASE_URL}/sha256sums"
+
+          # 校验官方 ImageBuilder 完整性，确保环境来源干净
+          grep "${IB_FILE}" sha256sums | sha256sum -c -
+
+          tar --zstd -xf "${IB_FILE}"
+          mv "openwrt-imagebuilder-${VERSION}-x86-64.Linux-x86_64" imagebuilder
+
+      - name: Prepare custom files (inject repo info)
+        run: |
+          sed -i "s|__GITHUB_REPO__|${{ github.repository }}|g" files/usr/bin/fw-upgrade
+          chmod 755 files/usr/bin/fw-upgrade
+
+      - name: Build 2GB x86_64 firmware
+        env:
+          ROOTFS_SIZE: ${{ inputs.rootfs_size }}
+        run: |
+          cd imagebuilder
+
+          # 纯官方源基础实用包（可按需增减，切勿混入非官方源包名）
+          PACKAGES="
+            luci luci-ssl luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn
+            curl ca-bundle jq htop lsblk pciutils ethtool irqbalance
+            openssh-sftp-server
+            kmod-e1000e kmod-igb kmod-igc kmod-ixgbe kmod-r8169
+            kmod-virtio-net kmod-vmxnet3 kmod-usb-net-rtl8152
+          "
+
+          make image \
+            PROFILE="generic" \
+            ROOTFS_PARTSIZE="${ROOTFS_SIZE}" \
+            PACKAGES="$(echo ${PACKAGES})" \
+            FILES="${GITHUB_WORKSPACE}/files"
+
+      - name: Collect images and generate SHA256
+        run: |
+          mkdir -p release-files
+          cp imagebuilder/bin/targets/x86/64/*combined*.img.gz release-files/
+          cd release-files
+          sha256sum *.img.gz > sha256sums
+          ls -lh
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.openwrt_version }}-${{ github.run_number }}
+          name: OpenWrt ${{ inputs.openwrt_version }} (x86_64, ${{ inputs.rootfs_size }}MB)
+          body: |
+            - **OpenWrt 版本**: `${{ inputs.openwrt_version }}`（纯官方 ImageBuilder 与官方源）
+            - **根分区容量**: `${{ inputs.rootfs_size }} MB`
+            - **在线更新**: 在路由器 SSH 中执行 `fw-upgrade` 即可拉取本 Release 并保留配置升级。
+          files: |
+            release-files/*.img.gz
+            release-files/sha256sums
