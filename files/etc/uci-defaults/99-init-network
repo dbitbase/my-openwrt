@@ -1,0 +1,9 @@
+#!/bin/sh
+# 将默认 LAN 管理地址固化为 10.0.0.1
+uci set network.lan.ipaddr='10.0.0.1'
+uci set network.lan.netmask='255.255.255.0'
+# 确保 LAN 口开启 DHCP 分配地址
+uci set dhcp.lan.ignore='0'
+uci commit network
+uci commit dhcp
+exit 0
